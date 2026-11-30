@@ -48,6 +48,7 @@ import {
   updateAssignment,
 } from "../services/testgame/assignments";
 import { absolutePath, deleteStoredFile, fileDto, storeUpload, uploadTmpDir } from "../services/testgame/files";
+import { gameSuggestions } from "../services/testgame/game-suggestions";
 import { syncBotJobs } from "../services/testgame/bot-jobs";
 import { botStatus } from "../services/testgame/google-bot";
 import { listMailTemplates, previewMail, saveMailTemplate, sendTestMail } from "../services/testgame/mail";
@@ -124,6 +125,7 @@ router.get("/meta", (_req, res) =>
   })),
 );
 
+router.get("/game-suggestions", (req, res) => handle(res, () => gameSuggestions({ refresh: req.query.refresh === "1" })));
 router.get("/campaigns", (req, res) => handle(res, () => listCampaigns(req.query)));
 router.get("/campaign-options", (req, res) => handle(res, () => previousCampaignOptions(String(req.query.q ?? ""))));
 router.post("/campaigns", (req: AuthedRequest, res) => handle(res, () => createCampaign(req.body ?? {}, actor(req))));

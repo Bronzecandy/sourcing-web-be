@@ -5,6 +5,7 @@ import { callLLM, getModel } from "../utils/ai-client";
 import { logDiagError } from "../utils/process-diagnostics";
 import { testerConfig } from "./tester-config";
 import { genreAnswers, getActiveSurvey, type SurveyAnswers } from "./tester-survey.service";
+import { applyTestBonus } from "./tester-test-bonus";
 
 export interface GenreScoreResult {
   volumeScore: number;
@@ -355,6 +356,7 @@ export async function scoreTester(userId: string, opts: { force?: boolean } = {}
       bestRank: r.bestRank || null,
       matchedGames: r.matchedGames,
       finalScore: r.finalScore,
+      surveyScore: r.finalScore,
       source: "ai",
       model,
       scoredAt: new Date(),
@@ -368,8 +370,31 @@ export async function scoreTester(userId: string, opts: { force?: boolean } = {}
   }
 
   const answered = new Set(items.map((i) => i.genre));
-  const stale = existing.filter((e) => !answered.has(e.genre)).map((e) => e.genre);
-  if (stale.length > 0) await prismaApp.testerGenreScore.deleteMany({ where: { userId, genre: { in: stale } } });
+  const stale = existing.filter((e) => !answered.has(e.genre));
+  const fromTests = stale.filter((e) => e.testCount + e.testSecondaryCount > 0).map((e) => e.genre);
+  const drop = stale.filter((e) => e.testCount + e.testSecondaryCount === 0).map((e) => e.genre);
+  if (drop.length > 0) await prismaApp.testerGenreScore.deleteMany({ where: { userId, genre: { in: drop } } });
+  if (fromTests.length > 0) {
+    await prismaApp.testerGenreScore.updateMany({
+      where: { userId, genre: { in: fromTests } },
+      data: {
+        rawText: "",
+        rawHash: "",
+        volumeScore: 0,
+        rankScore: 0,
+        hasRank: false,
+        hours: 0,
+        matches: 0,
+        anchorGame: null,
+        bestRank: null,
+        matchedGames: [],
+        surveyScore: 0,
+        source: "test",
+        model: null,
+      },
+    });
+  }
+  await applyTestBonus(userId);
   return scored;
 }
 

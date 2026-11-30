@@ -10,6 +10,7 @@ import { prismaApp } from "../utils/prisma-app";
 import { genreKeyFromLabel, testerConfig } from "../services/tester-config";
 import { buildProfile, getActiveSurvey, seedSurveyForm, type SurveyAnswers, type SurveyFormDto } from "../services/tester-survey.service";
 import { ensureGameLibrarySeeded, rawHash, scoreGenre, scoreTester } from "../services/tester-scoring.service";
+import { applyTestBonusAll } from "../services/tester-test-bonus";
 import { PERMISSION_KEYS } from "../types/auth";
 
 type Cell = ExcelJS.CellValue;
@@ -226,6 +227,7 @@ async function main() {
         bestRank: null,
         matchedGames: [],
         finalScore: Math.max(0, Math.min(100, Math.round(score))),
+        surveyScore: Math.max(0, Math.min(100, Math.round(score))),
         source: "sheet",
         model: null,
       };
@@ -301,6 +303,7 @@ async function main() {
     });
     assignments += 1;
   }
+  const bonus = await applyTestBonusAll();
 
   // Test Data: Used_benefit
   let redemptions = 0;
@@ -321,7 +324,7 @@ async function main() {
   }
 
   console.log(
-    JSON.stringify({ library: libraryCount, responses, scores, campaigns: campaigns.size, assignments, redemptions }, null, 2),
+    JSON.stringify({ library: libraryCount, responses, scores, campaigns: campaigns.size, assignments, redemptions, testBonus: bonus }, null, 2),
   );
 
   if (!compare) return;

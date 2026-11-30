@@ -12,6 +12,9 @@ import { campaignTemplate, cleanAnswers, type Answers } from "./templates";
 
 type AssignmentFull = Prisma.TestAssignmentGetPayload<{ include: { campaign: { include: { report: { select: { status: true } } } }; files: true } }>;
 
+/** Trần thời gian làm survey FE gửi lên (chặn số lỗi do tab treo nhiều ngày). */
+const MAX_ACTIVE_SECONDS = 6 * 3600;
+
 /** Gắn dòng gán (theo email) vào tài khoản khi tester đăng nhập. */
 async function linkUser(user: AuthUserDto): Promise<void> {
   await prismaApp.testAssignment.updateMany({ where: { email: normalizeEmail(user.email), userId: null }, data: { userId: user.id } });
@@ -177,12 +180,16 @@ export async function surveyForm(user: AuthUserDto, id: string) {
   if (!tpl) throw new TestGameError("Game test chưa có questionnaire", 404);
   const settings = await getSettings();
   const s = surveyState(a);
+  if (s.editable && !a.surveyStartedAt) {
+    await prismaApp.testAssignment.update({ where: { id: a.id }, data: { surveyStartedAt: new Date() } });
+  }
   return {
     assignment: await testerDto(a),
     questions: tpl.questions,
     tags: tpl.tags,
     answers: (a.answers ?? {}) as Answers,
     answersUpdatedAt: a.answersUpdatedAt?.toISOString() ?? null,
+    activeSeconds: a.surveyActiveSeconds ?? 0,
     evidence: a.files.filter((f) => f.kind === "evidence").map(fileDto),
     footage: a.files.filter((f) => f.kind === "footage").map(fileDto),
     evidenceMax: settings.evidenceMax,
@@ -193,7 +200,7 @@ export async function surveyForm(user: AuthUserDto, id: string) {
   };
 }
 
-export async function saveSurvey(user: AuthUserDto, id: string, body: { answers?: unknown; submit?: unknown }) {
+export async function saveSurvey(user: AuthUserDto, id: string, body: { answers?: unknown; submit?: unknown; activeSeconds?: unknown }) {
   const a = await loadOwn(user, id);
   const s = surveyState(a);
   if (!s.open) throw new TestGameError(s.locked ? "Report đã chốt — không nhận bài nữa" : "Questionnaire chưa mở hoặc bạn chưa xác nhận tham gia", 409);
@@ -207,10 +214,18 @@ export async function saveSurvey(user: AuthUserDto, id: string, body: { answers?
   if (submit && evidence === 0) issues.unshift("Ảnh bằng chứng: cần ít nhất 1 ảnh có UID và level / tiến trình");
   if (submit && issues.length > 0) throw new TestGameError("Còn câu bắt buộc chưa trả lời", 400, issues);
   const now = new Date();
+  const sent = Number(body.activeSeconds);
+  const timing = {
+    surveyStartedAt: a.surveyStartedAt ?? now,
+    ...(Number.isFinite(sent) && sent > 0
+      ? { surveyActiveSeconds: Math.max(a.surveyActiveSeconds ?? 0, Math.min(Math.round(sent), MAX_ACTIVE_SECONDS)) }
+      : {}),
+  };
   await prismaApp.testAssignment.update({
     where: { id },
     data: submit
       ? {
+          ...timing,
           answers: answers as Prisma.InputJsonValue,
           answersUpdatedAt: now,
           status: "submitted",
@@ -220,7 +235,7 @@ export async function saveSurvey(user: AuthUserDto, id: string, body: { answers?
           reviewedBy: null,
           reviewedAt: null,
         }
-      : { answers: answers as Prisma.InputJsonValue, answersUpdatedAt: now },
+      : { ...timing, answers: answers as Prisma.InputJsonValue, answersUpdatedAt: now },
   });
   if (submit) {
     await audit(a.campaignId, user.email, a.status === "submitted" ? "survey.resubmit" : "survey.submit", { email: a.email, evidence });

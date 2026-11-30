@@ -166,6 +166,12 @@ export async function getTesterMe(user: AuthUserDto) {
               matches: s.matches,
               anchorGame: s.anchorGame,
               bestRank: s.bestRank,
+              source: s.source,
+              surveyScore: s.surveyScore,
+              testHours: s.testHours,
+              testCount: s.testCount,
+              testSecondaryCount: s.testSecondaryCount,
+              testBonus: s.testBonus,
             }))
             .sort((a, b) => b.finalScore - a.finalScore),
         }
@@ -326,7 +332,6 @@ function redeemTiers(month: ReturnType<typeof monthActivity>, redemptions: Redem
         game: it.game,
         reward: it.reward,
         options: rewardOptions(it.reward),
-        pic: it.pic,
       })),
     };
   });

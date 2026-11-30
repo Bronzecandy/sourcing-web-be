@@ -6,6 +6,7 @@ import { canSendAsBot, seatalkConfig } from "../seatalk/config";
 import { sendGroupMessage } from "../seatalk/client";
 import { defaultWorkload } from "../tester-admin.service";
 import { genreLabel } from "../tester-config";
+import { applyTestBonusFor } from "../tester-test-bonus";
 import { audit, getSettings, isoDate, parseDateInput, publicUrl, TestGameError, todayIct, viDate } from "./common";
 import { DECISIONS, EVAL_FORMATS, labelOf, MAIL_CODES, PLATFORMS, SECURITY_LEVELS, SOURCES } from "./defaults";
 import { fileDto, uploadRoot } from "./files";
@@ -297,6 +298,10 @@ export async function updateCampaign(id: string, body: Record<string, unknown>, 
     await prismaApp.testReport.upsert({ where: { campaignId: id }, create: { campaignId: id }, update: {} });
     if (!updated.apkFolderId && !updated.apkFolderError) await ensureDriveFolder(updated, actor);
   }
+  if (changed.some((k) => ["mainTags", "secondaryTags", "workloadHours"].includes(k))) {
+    const done = await prismaApp.testAssignment.findMany({ where: { campaignId: id, completed: true }, select: { userId: true, email: true } });
+    for (const a of done) await applyTestBonusFor(a.userId, a.email);
+  }
   await audit(id, actor, "campaign.update", {
     fields: changed.map((k) => (k === "accessInfo" ? "accessInfo (ẩn)" : k)),
     ...(changed.some((k) => DATE_FIELDS.includes(k as never))
@@ -310,7 +315,9 @@ export async function deleteCampaign(id: string, actor: string) {
   const c = await prismaApp.testCampaign.findUnique({ where: { id }, select: { gameName: true, status: true } });
   if (!c) throw new TestGameError("Không tìm thấy game test", 404);
   if (!["pending", "cancelled", "done"].includes(c.status)) throw new TestGameError("Huỷ game test trước khi xoá");
+  const done = await prismaApp.testAssignment.findMany({ where: { campaignId: id, completed: true }, select: { userId: true, email: true } });
   await prismaApp.testCampaign.delete({ where: { id } });
+  for (const a of done) await applyTestBonusFor(a.userId, a.email);
   fs.rm(path.join(uploadRoot(), id), { recursive: true, force: true }, () => undefined);
   await audit(null, actor, "campaign.delete", { campaignId: id, gameName: c.gameName });
   return { deleted: true };

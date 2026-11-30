@@ -184,6 +184,11 @@ export async function testerDetail(userId: string) {
       bestRank: s.bestRank,
       rawText: s.rawText,
       source: s.source,
+      surveyScore: s.surveyScore,
+      testHours: s.testHours,
+      testCount: s.testCount,
+      testSecondaryCount: s.testSecondaryCount,
+      testBonus: s.testBonus,
       matchedGames: Array.isArray(s.matchedGames) ? (s.matchedGames as string[]) : [],
     })),
     assignments: assignments.map((a) => ({

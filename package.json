@@ -31,7 +31,8 @@
     "radar:recap": "tsx src/scripts/radar-recap.ts",
     "tester:extract-config": "tsx src/scripts/tester-extract-config.ts",
     "tester:seed": "tsx src/scripts/tester-seed.ts",
-    "tester:import-sheet": "tsx src/scripts/tester-import-sheet.ts"
+    "tester:import-sheet": "tsx src/scripts/tester-import-sheet.ts",
+    "tester:test-bonus": "tsx src/scripts/tester-test-bonus.ts"
   },
   "keywords": [],
   "author": "",

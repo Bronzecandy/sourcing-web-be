@@ -282,8 +282,18 @@ model TesterGenreScore {
   anchorGame   String?
   bestRank     String?
   matchedGames Json
+  /// Điểm tổng = phần khảo sát chấm lại với giờ test + testBonus (tối đa 100)
   finalScore   Int
-  /// ai | sheet
+  /// Điểm chỉ từ bảng khảo sát
+  surveyScore  Int           @default(0)
+  /// Giờ test đã duyệt quy về dòng này (dòng phụ tính một nửa)
+  testHours    Float         @default(0)
+  /// Số game test đã duyệt có dòng này là dòng chính / dòng phụ
+  testCount    Int           @default(0)
+  testSecondaryCount Int     @default(0)
+  /// Điểm cố định cộng theo số game test (tối đa 20)
+  testBonus    Int           @default(0)
+  /// ai | sheet | test (chỉ có điểm từ game test)
   source       String        @default("ai")
   model        String?
   scoredAt     DateTime      @default(now()) @db.Timestamptz(6)
@@ -422,6 +432,10 @@ model TestAssignment {
   answers       Json?
   /// Lần lưu câu trả lời gần nhất (nháp hoặc nộp)
   answersUpdatedAt DateTime? @db.Timestamptz(6)
+  /// Lần đầu tester mở form questionnaire
+  surveyStartedAt  DateTime? @db.Timestamptz(6)
+  /// Số giây tester thực sự làm questionnaire (tab đang mở và còn thao tác), FE gửi kèm mỗi lần lưu
+  surveyActiveSeconds Int?
   workloadHours Float?
   /// Admin đã duyệt hoàn thành → tính giờ + benefit
   completed     Boolean      @default(false)
@@ -735,6 +749,11 @@ model DeepResearchRun {
   summary       Json?
   verdict       String?
   marketScore   Float?
+  researchScore Float?
+  /// Điểm tổng Deep Research (market / steam / research có trọng số)
+  overallScore  Float?
+  /// Breakdown điểm, trọng số, chế độ chạy, độ tin cậy
+  scores        Json?
   error         String?
   startedAt     DateTime? @db.Timestamptz(6)
   finishedAt    DateTime? @db.Timestamptz(6)

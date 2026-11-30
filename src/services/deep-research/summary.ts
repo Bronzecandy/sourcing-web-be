@@ -16,7 +16,15 @@ export interface MarketSummaryItem {
     revenueMoM: number | null;
     dauMoM: number | null;
   } | null;
-  latestRun: { id: string; status: RunStatus; verdict: Verdict | null; marketScore: number | null; finishedAt: string | null } | null;
+  latestRun: {
+    id: string;
+    status: RunStatus;
+    verdict: Verdict | null;
+    marketScore: number | null;
+    researchScore: number | null;
+    overallScore: number | null;
+    finishedAt: string | null;
+  } | null;
 }
 
 const mom = (cur: number | null | undefined, prev: number | null | undefined) => (cur != null && prev != null && prev > 0 ? cur / prev - 1 : null);
@@ -36,7 +44,7 @@ export async function marketSummary(appIds: number[]): Promise<{ configured: boo
     where: { appId: { in: ids } },
     orderBy: { createdAt: "desc" },
     distinct: ["appId"],
-    select: { id: true, appId: true, status: true, verdict: true, marketScore: true, finishedAt: true },
+    select: { id: true, appId: true, status: true, verdict: true, marketScore: true, researchScore: true, overallScore: true, finishedAt: true },
   });
   const runByApp = new Map(runs.map((r) => [r.appId, r]));
 
@@ -62,7 +70,15 @@ export async function marketSummary(appIds: number[]): Promise<{ configured: boo
           }
         : null,
       latestRun: run
-        ? { id: run.id, status: run.status as RunStatus, verdict: (run.verdict as Verdict | null) ?? null, marketScore: run.marketScore, finishedAt: run.finishedAt?.toISOString() ?? null }
+        ? {
+            id: run.id,
+            status: run.status as RunStatus,
+            verdict: (run.verdict as Verdict | null) ?? null,
+            marketScore: run.marketScore,
+            researchScore: run.researchScore,
+            overallScore: run.overallScore,
+            finishedAt: run.finishedAt?.toISOString() ?? null,
+          }
         : null,
     };
   }

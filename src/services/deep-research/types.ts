@@ -154,6 +154,16 @@ export interface SteamReport {
 
 export type FindingCategory = "performance" | "launch" | "reception" | "company_financial" | "company_news" | "risk";
 
+export type MetricKind = "revenue" | "downloads" | "players" | "preregistration" | "ranking" | "financial" | "other";
+
+export interface FindingMetric {
+  kind: MetricKind;
+  /** Số + đơn vị nguyên văn từ nguồn, vd "1.2 亿元", "US$35M", "Top 3 iOS 畅销榜" */
+  value: string;
+  /** Kỳ của số liệu, vd "2025-03", "Q2 2025", "tháng đầu ra mắt" */
+  period: string | null;
+}
+
 export interface WebFinding {
   id: string;
   subject: "game" | "company";
@@ -162,6 +172,8 @@ export interface WebFinding {
   date: string;
   url: string;
   sentiment: "positive" | "neutral" | "negative";
+  /** null = finding không có số liệu; thiếu ở lần chạy cũ */
+  metric?: FindingMetric | null;
 }
 
 export interface WebReport {
@@ -169,6 +181,41 @@ export interface WebReport {
   queries: string[];
   findings: WebFinding[];
   errors: string[];
+  /** Có chạy thêm lượt tìm tiếng Trung (chế độ trọng tâm research) */
+  chinesePass?: boolean;
+}
+
+export type ResearchCriterionKey = "revenue" | "players" | "rankings" | "publisher";
+
+export interface ResearchCriterion {
+  key: ResearchCriterionKey;
+  label: string;
+  weight: number;
+  /** null = không có bằng chứng */
+  score: number | null;
+  refs: string[];
+  note: string;
+}
+
+export interface ResearchScore {
+  score: number | null;
+  confidence: "high" | "medium" | "low";
+  /** Tổng trọng số các tiêu chí có điểm (0–1) */
+  coverage: number;
+  criteria: ResearchCriterion[];
+  summary: string;
+  model: string | null;
+}
+
+export interface RunScores {
+  /** market = có số liệu Sensor Tower; research_focus = không có, chấm chủ yếu từ research online */
+  mode: "market" | "research_focus";
+  overall: number | null;
+  /** Trọng số thực dùng sau khi bỏ phần thiếu điểm */
+  weights: Partial<Record<"market" | "steam" | "research", number>>;
+  parts: { market: number | null; steam: number | null; research: number | null };
+  research: ResearchScore | null;
+  note: string | null;
 }
 
 export type Verdict = "strong" | "promising" | "watch" | "weak" | "insufficient";
@@ -233,12 +280,15 @@ export interface RunListItem {
   status: RunStatus;
   verdict: Verdict | null;
   marketScore: number | null;
+  researchScore: number | null;
+  overallScore: number | null;
   createdByName: string | null;
   createdAt: string;
   finishedAt: string | null;
 }
 
 export interface RunDto extends RunListItem {
+  scores: RunScores | null;
   stage: StageKey | null;
   stages: StageState[];
   context: RunContext | null;

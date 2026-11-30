@@ -5,6 +5,7 @@ import { rankingService } from "../ranking.service";
 import { frameworks } from "./frameworks";
 import { buildMarketReport, buildSteamReport } from "./market";
 import { DeepResearchError, ensureIdentity, ensureMappings, isDecided, mappingDto, searchCandidates } from "./mapping";
+import { overallScores, scoreResearch } from "./research-score";
 import { hasCjk } from "./similarity";
 import { stGameInfos } from "./st-data";
 import { steamInfos } from "./steam-data";
@@ -18,6 +19,7 @@ import type {
   RunContext,
   RunDto,
   RunListItem,
+  RunScores,
   RunStatus,
   StageKey,
   StageState,
@@ -61,6 +63,8 @@ function listItem(r: DeepResearchRun): RunListItem {
     status: r.status as RunStatus,
     verdict: (r.verdict as Verdict | null) ?? null,
     marketScore: r.marketScore,
+    researchScore: r.researchScore,
+    overallScore: r.overallScore,
     createdByName: r.createdByName,
     createdAt: r.createdAt.toISOString(),
     finishedAt: r.finishedAt?.toISOString() ?? null,
@@ -82,6 +86,7 @@ function runDto(r: DeepResearchRun): RunDto {
     steam: (r.steam as unknown as SteamReport | null) ?? null,
     web: (r.web as unknown as WebReport | null) ?? null,
     summary: (r.summary as unknown as SynthesisDto | null) ?? null,
+    scores: (r.scores as unknown as RunScores | null) ?? null,
   };
 }
 
@@ -170,8 +175,10 @@ async function fail(id: string, err: unknown): Promise<void> {
     .catch(() => undefined);
 }
 
-/** Identity + candidates; stops at needs_mapping while Sensor Tower is undecided. */
-async function phaseOne(id: string): Promise<boolean> {
+const RESEARCH_FOCUS = "chạy trọng tâm research online";
+
+/** Identity + candidates + mapping. Sensor Tower chưa ghép thì vẫn chạy tiếp (trọng tâm research); ứng viên được lưu để user chọn rồi chạy lại. */
+async function phaseOne(id: string): Promise<void> {
   const run = await prismaApp.deepResearchRun.update({ where: { id }, data: { status: "running", startedAt: new Date() } });
   const facts = await loadTapTapFact(run.appId);
   if (!facts) throw new DeepResearchError("Không tìm thấy dữ liệu TapTap của game này", 404);
@@ -191,32 +198,34 @@ async function phaseOne(id: string): Promise<boolean> {
     } catch (err) {
       await stage(id, "identify", "failed", (err as Error).message.slice(0, 200));
     }
-    const candidates = await searchCandidates(facts, identity);
-    row = await mappingRow(run.appId);
-    const webSteam = identity?.steamAppId ? candidates.steam.find((c) => c.steamAppId === identity!.steamAppId && c.score >= 0.9) : undefined;
-    if (webSteam && !isDecided(row?.steamStatus)) {
-      row = await prismaApp.gameMarketMapping.update({
-        where: { appId: run.appId },
-        data: { steamStatus: "auto", steamAppId: webSteam.steamAppId, steamName: webSteam.name, steamMethod: "web_link", steamRef: json({ steamAppId: webSteam.steamAppId, name: webSteam.name, developers: webSteam.developers, publishers: webSteam.publishers, releaseDate: webSteam.releaseDate, headerImage: webSteam.headerImage }) },
-      });
+    if (marketDataConfigured()) {
+      try {
+        const candidates = await searchCandidates(facts, identity);
+        row = await mappingRow(run.appId);
+        const webSteam = identity?.steamAppId ? candidates.steam.find((c) => c.steamAppId === identity!.steamAppId && c.score >= 0.9) : undefined;
+        if (webSteam && !isDecided(row?.steamStatus)) {
+          row = await prismaApp.gameMarketMapping.update({
+            where: { appId: run.appId },
+            data: { steamStatus: "auto", steamAppId: webSteam.steamAppId, steamName: webSteam.name, steamMethod: "web_link", steamRef: json({ steamAppId: webSteam.steamAppId, name: webSteam.name, developers: webSteam.developers, publishers: webSteam.publishers, releaseDate: webSteam.releaseDate, headerImage: webSteam.headerImage }) },
+          });
+        }
+        await prismaApp.deepResearchRun.update({ where: { id }, data: { candidates: json(candidates) } });
+      } catch (err) {
+        log(`candidates ${run.appId}: ${(err as Error).message}`);
+      }
     }
-    await prismaApp.deepResearchRun.update({ where: { id }, data: { candidates: json(candidates) } });
+    row = (await mappingRow(run.appId)) ?? row;
   } else {
     await stage(id, "identify", "skipped", "Đã ghép đủ Sensor Tower và Steam");
   }
 
   const dto = mappingDto(row, run.appId, facts.title);
   await prismaApp.deepResearchRun.update({ where: { id }, data: { mapping: json(dto) } });
-  if (!isDecided(row?.stStatus)) {
-    await stage(id, "mapping", "pending", "Chờ xác nhận game trên Sensor Tower", { status: "needs_mapping" });
-    return false;
-  }
-  await stage(id, "mapping", "done", mappingNote(dto));
-  return true;
+  await stage(id, "mapping", "done", isDecided(row?.stStatus) ? mappingNote(dto) : `${mappingNote(dto)} — ${RESEARCH_FOCUS}`);
 }
 
 function mappingNote(m: MappingDto): string {
-  const st = m.st.status === "none" ? "Không có trên Sensor Tower" : `ST: ${m.st.ref?.name ?? "?"}`;
+  const st = m.st.status === "none" ? "Không có trên Sensor Tower" : m.st.status === "unmapped" || !m.st.ref ? "Chưa ghép Sensor Tower" : `ST: ${m.st.ref.name}`;
   const steam = m.steam.status === "none" || m.steam.status === "unmapped" ? "chưa có Steam" : `Steam: ${m.steam.ref?.name ?? "?"}`;
   return `${st}; ${steam}`;
 }
@@ -239,8 +248,11 @@ async function phaseTwo(id: string): Promise<void> {
   await prismaApp.deepResearchRun.update({ where: { id }, data: { mapping: json(dto) } });
   const identity = dto.identity;
 
+  const portal = marketDataConfigured();
   let market: MarketReport | null = null;
-  if ((dto.st.status === "auto" || dto.st.status === "confirmed") && dto.st.ref) {
+  if (!portal) {
+    await stage(id, "market", "skipped", `Máy chủ chưa cấu hình portal market-data — ${RESEARCH_FOCUS}`);
+  } else if ((dto.st.status === "auto" || dto.st.status === "confirmed") && dto.st.ref) {
     await stage(id, "market", "running");
     try {
       const info = (await stGameInfos([dto.st.ref.unifiedId])).get(dto.st.ref.unifiedId);
@@ -251,11 +263,13 @@ async function phaseTwo(id: string): Promise<void> {
       await stage(id, "market", "failed", (err as Error).message.slice(0, 200));
     }
   } else {
-    await stage(id, "market", "skipped", "Không có trên Sensor Tower");
+    await stage(id, "market", "skipped", `${dto.st.status === "none" ? "Không có trên Sensor Tower" : "Chưa ghép Sensor Tower"} — ${RESEARCH_FOCUS}`);
   }
 
   let steam: SteamReport | null = null;
-  if ((dto.steam.status === "auto" || dto.steam.status === "confirmed") && dto.steam.ref) {
+  if (!portal) {
+    await stage(id, "steam", "skipped", "Máy chủ chưa cấu hình portal market-data");
+  } else if ((dto.steam.status === "auto" || dto.steam.status === "confirmed") && dto.steam.ref) {
     await stage(id, "steam", "running");
     try {
       const info = (await steamInfos([dto.steam.ref.steamAppId])).get(dto.steam.ref.steamAppId);
@@ -269,19 +283,41 @@ async function phaseTwo(id: string): Promise<void> {
     await stage(id, "steam", "skipped", dto.steam.status === "none" ? "Không có trên Steam" : "Chưa ghép Steam");
   }
 
-  await stage(id, "web", "running");
+  const researchFocus = market?.marketScore == null;
+  await stage(id, "web", "running", researchFocus ? "Trọng tâm research (thêm lượt tìm tiếng Trung)" : null);
   let web: WebReport | null = null;
   try {
-    web = await researchWeb(researchNames(facts, identity, market, steam, run.title));
-    await stage(id, "web", web.findings.length ? "done" : "failed", web.findings.length ? `${web.findings.length} finding có nguồn` : web.errors[0] ?? "Không có finding nào có nguồn", { web: json(web) });
+    web = await researchWeb(researchNames(facts, identity, market, steam, run.title), { researchFocus });
+    const numeric = web.findings.filter((f) => f.metric).length;
+    await stage(
+      id,
+      "web",
+      web.findings.length ? "done" : "failed",
+      web.findings.length ? `${web.findings.length} finding có nguồn, ${numeric} có số liệu` : web.errors[0] ?? "Không có finding nào có nguồn",
+      { web: json(web) },
+    );
   } catch (err) {
     await stage(id, "web", "failed", (err as Error).message.slice(0, 200));
   }
 
   await stage(id, "synthesis", "running");
-  const summary = await synthesize(facts, market, steam, web, dto);
-  await stage(id, "synthesis", "done", null, { summary: json(summary), verdict: summary.verdict, status: "done", finishedAt: new Date() });
-  log(`run ${id} done: ${run.title} verdict=${summary.verdict} market=${market?.marketScore ?? "n/a"}`);
+  const genre = market?.taxonomy.subgenre ?? market?.taxonomy.genre ?? (facts?.tags.slice(0, 3).join(", ") || null);
+  const research = await scoreResearch(facts, web, { genre }).catch((err) => {
+    log(`research score ${id}: ${(err as Error).message}`);
+    return null;
+  });
+  const scores = overallScores(market, steam, research);
+  const summary = await synthesize(facts, market, steam, web, dto, scores);
+  await stage(id, "synthesis", "done", scores.overall !== null ? `Điểm tổng ${scores.overall}` : null, {
+    summary: json(summary),
+    verdict: summary.verdict,
+    researchScore: research?.score ?? null,
+    overallScore: scores.overall,
+    scores: json(scores),
+    status: "done",
+    finishedAt: new Date(),
+  });
+  log(`run ${id} done: ${run.title} verdict=${summary.verdict} market=${market?.marketScore ?? "n/a"} research=${research?.score ?? "n/a"} overall=${scores.overall ?? "n/a"}`);
 }
 
 function background(id: string, fn: (id: string) => Promise<unknown>): void {
@@ -301,7 +337,6 @@ export interface Actor {
 }
 
 export async function startRun(appId: number, ctx: RunContext | null, actor: Actor): Promise<RunDto> {
-  if (!marketDataConfigured()) throw new DeepResearchError("Chưa cấu hình MARKET_DATA_API_KEY trên máy chủ", 503);
   const existing = await prismaApp.deepResearchRun.findFirst({ where: { appId, status: { in: ["queued", "running"] } }, orderBy: { createdAt: "desc" } });
   if (existing && (await expireIfStale(existing)).status !== "failed") return runDto(existing);
   const facts = await loadTapTapFact(appId);
@@ -320,7 +355,8 @@ export async function startRun(appId: number, ctx: RunContext | null, actor: Act
   });
   log(`run ${run.id} started by ${actor.email}: ${facts.title} (${appId})`);
   background(run.id, async (id) => {
-    if (await phaseOne(id)) await phaseTwo(id);
+    await phaseOne(id);
+    await phaseTwo(id);
   });
   return runDto(run);
 }
@@ -365,6 +401,7 @@ export async function appOverview(appId: number) {
 }
 
 export async function candidatesFor(appId: number, query: string | null): Promise<Candidates> {
+  if (!marketDataConfigured()) throw new DeepResearchError("Máy chủ chưa cấu hình MARKET_DATA_API_KEY nên không tìm được game trên Sensor Tower / Steam", 503);
   const facts = await loadTapTapFact(appId);
   if (!facts) throw new DeepResearchError("Không tìm thấy game TapTap này", 404);
   const row = await mappingRow(appId);

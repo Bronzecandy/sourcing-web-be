@@ -1,5 +1,5 @@
 import { callLLM } from "../../utils/ai-client";
-import type { MappingDto, MarketReport, MetricScore, SteamReport, SynthesisDto, TapTapSnapshot, Verdict, WebReport } from "./types";
+import type { MappingDto, MarketReport, MetricScore, RunScores, SteamReport, SynthesisDto, TapTapSnapshot, Verdict, WebReport } from "./types";
 
 const VERDICTS: Verdict[] = ["strong", "promising", "watch", "weak", "insufficient"];
 
@@ -11,6 +11,8 @@ Quy tắc:
 - refs chỉ lấy từ danh sách "Allowed refs" (id chỉ số như st.revenue, steam.ccu, taptap.momentum hoặc id finding như F3). Mỗi insight/risk/opportunity cần ít nhất 1 ref.
 - Đánh giá theo pattern genre đã cho: chỉ số có trọng số cao quan trọng hơn. Nêu rõ khi thiếu dữ liệu.
 - verdict: strong = số liệu thị trường mạnh và bền; promising = tín hiệu tốt nhưng còn sớm hoặc thiếu một mảng; watch = lẫn lộn, cần theo dõi; weak = số liệu yếu hoặc suy giảm rõ; insufficient = không đủ dữ liệu để kết luận.
+- Khi không có Sensor Tower, kết luận dựa trên số liệu từ web finding (doanh thu, BXH, đặt trước, người chơi, báo cáo tài chính) và TapTap; chỉ chọn insufficient khi cả hai đều không có số liệu đáng kể. Verdict nên nhất quán với phần "Điểm".
+- Ưu tiên nêu số liệu cụ thể (doanh thu, hạng, lượt đặt trước, DAU, tăng trưởng, kết quả tài chính) kèm kỳ của số liệu.
 - headline: 1 câu kết luận. patternRead: 2–3 câu đọc game theo pattern genre (game đang khớp hay lệch mô hình điển hình ở đâu).
 - insights 3–6 ý, risks 1–4, opportunities 1–4, mỗi ý 1–2 câu tiếng Việt, có số cụ thể khi có.
 - verify: 1–4 câu hỏi cho người dùng xác minh những điểm dữ liệu không chắc (ví dụ số liệu CN chỉ iOS, finding mâu thuẫn). Chỉ hỏi lại mapping khi phần "Mapping" ghi là không chắc chắn.
@@ -52,9 +54,30 @@ function mappingLine(label: string, side: { status: MappingDto["st"]["status"]; 
   return `${label}: ${side.ref.name} — ${METHOD_LABEL[side.method ?? ""] ?? side.method ?? "không rõ cách ghép"}`;
 }
 
-function buildPrompt(taptap: TapTapSnapshot | null, market: MarketReport | null, steam: SteamReport | null, web: WebReport | null, refs: Set<string>, mapping: MappingDto | null): string {
+function scoreLines(scores: RunScores): string[] {
+  const lines = [
+    "## Điểm",
+    `Điểm tổng ${fmt(scores.overall, 1)}/100 (${scores.mode === "market" ? "có số liệu Sensor Tower" : "trọng tâm research, không có Sensor Tower"}); trọng số ${Object.entries(scores.weights).map(([k, w]) => `${k} ${w}`).join(", ") || "n/a"}`,
+    `Market ${fmt(scores.parts.market, 1)} · Steam ${fmt(scores.parts.steam, 1)} · Research ${fmt(scores.parts.research, 1)}`,
+  ];
+  for (const c of scores.research?.criteria ?? []) {
+    if (c.score !== null) lines.push(`- Research ${c.label}: ${c.score}/100 (${c.refs.join(", ")}) ${c.note}`);
+  }
+  return [...lines, ""];
+}
+
+function buildPrompt(
+  taptap: TapTapSnapshot | null,
+  market: MarketReport | null,
+  steam: SteamReport | null,
+  web: WebReport | null,
+  refs: Set<string>,
+  mapping: MappingDto | null,
+  scores: RunScores | null,
+): string {
   const lines: string[] = [];
   if (mapping) lines.push("## Mapping", mappingLine("Sensor Tower", mapping.st), mappingLine("Steam", mapping.steam), "");
+  if (scores) lines.push(...scoreLines(scores));
   if (taptap) {
     const p = taptap.potential;
     lines.push(
@@ -94,7 +117,13 @@ function buildPrompt(taptap: TapTapSnapshot | null, market: MarketReport | null,
     lines.push("", "## Steam", `Game: ${steam.ref.name}; dev ${steam.ref.developers.join(", ")}; ra mắt ${steam.ref.releaseDate ?? "n/a"}; Steam score ${fmt(steam.steamScore, 1)}/100`, ...metricLines("steam", steam.metrics));
   }
   if (web?.findings.length) {
-    lines.push("", "## Web findings", ...web.findings.map((f) => `- ${f.id} [${f.subject}/${f.category}/${f.sentiment}] ${f.date}: ${f.claim}`));
+    lines.push(
+      "",
+      "## Web findings",
+      ...web.findings.map(
+        (f) => `- ${f.id} [${f.subject}/${f.category}/${f.sentiment}] ${f.date}${f.metric ? ` · ${f.metric.kind}: ${f.metric.value}${f.metric.period ? ` (${f.metric.period})` : ""}` : ""}: ${f.claim}`,
+      ),
+    );
   } else {
     lines.push("", "## Web findings", "Không có finding nào có nguồn.");
   }
@@ -126,9 +155,10 @@ export async function synthesize(
   steam: SteamReport | null,
   web: WebReport | null,
   mapping: MappingDto | null = null,
+  scores: RunScores | null = null,
 ): Promise<SynthesisDto> {
   const refs = allowedRefs(taptap, market, steam, web);
-  const response = await callLLM(SYSTEM, buildPrompt(taptap, market, steam, web, refs, mapping), 8000);
+  const response = await callLLM(SYSTEM, buildPrompt(taptap, market, steam, web, refs, mapping, scores), 8000);
   const j = parseJson(response.content);
   const verdict = VERDICTS.includes(j.verdict as Verdict) ? (j.verdict as Verdict) : "insufficient";
   return {

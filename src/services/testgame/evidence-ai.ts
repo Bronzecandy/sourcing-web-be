@@ -7,6 +7,7 @@ import { genreLabel } from "../tester-config";
 import { isoDate } from "./common";
 import { absolutePath, hamming, readAsDataUrl } from "./files";
 import { parseLlmJson } from "./ai-json";
+import { surveyQuality, type SurveyQuality } from "./survey-quality";
 import { campaignTemplate, type Answers } from "./templates";
 
 export interface EvidenceCheck {
@@ -39,6 +40,8 @@ export interface EvidenceReview {
   duplicates: EvidenceDuplicate[];
   summary: string;
   research: { brief: string; sources: string[]; grounded: boolean } | null;
+  /** Chất lượng survey (tốc độ, nội dung, nhất quán); chỉ hạ approve → review, không reject */
+  survey: SurveyQuality | null;
   model: string;
   at: string;
 }
@@ -218,9 +221,14 @@ export async function reviewEvidence(assignmentId: string): Promise<EvidenceRevi
   const claimedLevel = answerOf(answers, questions, "level");
   const requiredHours = a.workloadHours ?? c.workloadHours;
   const files = a.files.slice(0, 3);
+  const surveyPromise = surveyQuality(a, questions, claimedHours, requiredHours).catch((err) => {
+    console.warn("[testgame] survey quality failed:", (err as Error).message);
+    return null;
+  });
 
   const checks: EvidenceCheck[] = [];
   if (files.length === 0) {
+    const survey = await surveyPromise;
     const review: EvidenceReview = {
       verdict: "review",
       confidence: 0,
@@ -230,21 +238,26 @@ export async function reviewEvidence(assignmentId: string): Promise<EvidenceRevi
       claimedHours,
       claimedLevel: claimedLevel == null ? null : String(claimedLevel),
       requiredHours,
-      checks: [{ key: "evidence", label: "Có ảnh bằng chứng", status: "fail", note: "Tester chưa nộp ảnh bằng chứng." }],
+      checks: [
+        { key: "evidence", label: "Có ảnh bằng chứng", status: "fail", note: "Tester chưa nộp ảnh bằng chứng." },
+        ...(survey?.checks ?? []),
+      ],
       duplicates: [],
       summary: "Chưa có ảnh bằng chứng — Admin kiểm tra thủ công hoặc yêu cầu tester bổ sung.",
       research: null,
-      model: "-",
+      survey,
+      model: survey?.model ?? "-",
       at: new Date().toISOString(),
     };
     await save(assignmentId, review);
     return review;
   }
 
-  const [duplicates, research, peers] = await Promise.all([
+  const [duplicates, research, peers, survey] = await Promise.all([
     findDuplicates(a.id, a.email, files),
     progressResearch(c, requiredHours),
     prismaApp.testAssignment.findMany({ where: { campaignId: c.id, id: { not: a.id }, aiStatus: "done" }, select: { email: true, aiReview: true } }),
+    surveyPromise,
   ]);
   const peerUids = peers
     .map((p) => ({ email: p.email, uid: (p.aiReview as { uid?: string | null } | null)?.uid ?? null }))
@@ -351,6 +364,8 @@ Verdict rules:
   if (hardDup.some((d) => d.scope !== "own_old_test" || d.kind === "exact")) verdict = "reject";
   else if (reused.length > 0 && verdict === "approve") verdict = "review";
   else if (hardDup.length > 0 && verdict === "approve") verdict = "review";
+  if (survey) checks.push(...survey.checks);
+  if (survey && survey.quality !== "ok" && verdict === "approve") verdict = "review";
 
   const review: EvidenceReview = {
     verdict,
@@ -365,6 +380,7 @@ Verdict rules:
     duplicates: marked,
     summary: String(out.summary ?? "").slice(0, 800),
     research: research ? { brief: research.brief.slice(0, 1500), sources: research.sources, grounded: research.grounded } : null,
+    survey,
     model: res.model || getModel(),
     at: new Date().toISOString(),
   };

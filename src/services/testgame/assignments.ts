@@ -6,6 +6,7 @@ import { SECURITY_LEVELS } from "./defaults";
 import { deleteStoredFile } from "./files";
 import { sendCampaignMail } from "./mail";
 import { queueEvidenceReview } from "./evidence-ai";
+import { applyTestBonusFor } from "../tester-test-bonus";
 
 function allowedTypes(level: string): readonly string[] {
   return SECURITY_LEVELS.find((s) => s.key === level)?.testerTypes ?? ["in_team", "staff", "collab"];
@@ -179,6 +180,7 @@ export async function updateAssignment(id: string, body: Record<string, unknown>
   }
   await prismaApp.testAssignment.update({ where: { id }, data });
   await audit(a.campaignId, actor, "tester.update", { email: a.email, fields: Object.keys(data).filter((k) => k !== "userId") });
+  if (a.completed && "workloadHours" in data) await applyTestBonusFor(a.userId, a.email);
   if (data.email && a.status !== "added") {
     const fresh = await prismaApp.testAssignment.findUniqueOrThrow({ where: { id } });
     await sendCampaignMail("M1", a.campaign, fresh, { trigger: "manual", force: true, actor });
@@ -192,6 +194,7 @@ export async function removeAssignment(id: string, actor: string) {
   for (const f of a.files) await deleteStoredFile(f.id).catch(() => undefined);
   await prismaApp.testAssignment.delete({ where: { id } });
   await audit(a.campaignId, actor, "testers.remove", { email: a.email, status: a.status });
+  if (a.completed) await applyTestBonusFor(a.userId, a.email);
   return campaignDetail(a.campaignId);
 }
 
@@ -234,6 +237,7 @@ export async function reviewAssignment(id: string, body: { decision?: unknown; n
           : { completed: false, completedAt: null, reviewStatus: a.status === "submitted" ? "pending" : null, reviewNote: null, reviewedBy: null, reviewedAt: null },
   });
   await audit(a.campaignId, actor, "tester.review", { email: a.email, decision, note, hours: hours ?? null });
+  await applyTestBonusFor(a.userId, a.email);
   return campaignDetail(a.campaignId);
 }
 
