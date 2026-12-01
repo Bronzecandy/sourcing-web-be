@@ -1,5 +1,5 @@
 import { prismaApp } from "../../utils/prisma-app";
-import { addDays, audit, getSettings, hourIct, ictDateOf, isoDate, TestGameError, todayIct } from "./common";
+import { addDays, audit, getSettings, hourIct, ictDateOf, isoDate, surveyOpensOn, TestGameError, testStartOn, todayIct } from "./common";
 import { responseDeadline, sendCampaignMail } from "./mail";
 
 interface RunSummary {
@@ -18,7 +18,10 @@ async function lastRunDate(): Promise<string | null> {
   return (row?.value as { date?: string } | null)?.date ?? null;
 }
 
-/** Inviting → Testing ngay khi tới ngày bắt đầu, không đợi lượt gửi mail trong ngày (vd Initiate đúng ngày bắt đầu). */
+/**
+ * Inviting → Testing ngay khi tới ngày bắt đầu, không đợi lượt gửi mail trong ngày (vd Initiate đúng ngày bắt đầu).
+ * Lượt quét chung còn chuyển tester "Đã xác nhận" của đợt đã chạy sang In test (vd Admin đổi tay sau ngày bắt đầu).
+ */
 export async function startDueCampaigns(where: { id?: string } = {}): Promise<string[]> {
   const due = await prismaApp.testCampaign.findMany({
     where: { ...where, status: "inviting", noTest: false, startDate: { lte: new Date(`${todayIct()}T00:00:00.000Z`) } },
@@ -28,6 +31,12 @@ export async function startDueCampaigns(where: { id?: string } = {}): Promise<st
     await prismaApp.testCampaign.update({ where: { id: c.id }, data: { status: "testing" } });
     await prismaApp.testAssignment.updateMany({ where: { campaignId: c.id, status: "confirmed" }, data: { status: "in_test" } });
     await audit(c.id, "system", "campaign.status", { from: "inviting", to: "testing" });
+  }
+  if (!where.id) {
+    await prismaApp.testAssignment.updateMany({
+      where: { status: "confirmed", campaign: { status: { in: ["testing", "reporting"] } } },
+      data: { status: "in_test" },
+    });
   }
   return due.map((c) => `${c.gameName}: Testing`);
 }
@@ -74,8 +83,12 @@ export async function runTestGameSchedule(opts: { actor?: string } = {}): Promis
 
       const inTest = await prismaApp.testAssignment.findMany({ where: { campaignId: c.id, status: "in_test" } });
       if (today <= end) for (const a of inTest) count("M4", await sendCampaignMail("M4", c, a));
-      if (today >= addDays(end, -settings.remindBeforeDays) && today < end) {
-        for (const a of inTest) count("M5", await sendCampaignMail("M5", c, a));
+      const remindWindow = today >= addDays(end, -settings.remindBeforeDays) && today < end;
+      for (const a of inTest) {
+        const opens = surveyOpensOn(c, a) ?? start;
+        if (today < opens || today >= end) continue;
+        if (remindWindow) count("M5", await sendCampaignMail("M5", c, a));
+        else if (opens > testStartOn(c, a)!) count("M8", await sendCampaignMail("M8", c, a));
       }
       if (today === end) {
         const notSubmitted = await prismaApp.testAssignment.findMany({ where: { campaignId: c.id, status: "in_test" } });

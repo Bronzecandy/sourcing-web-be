@@ -1,6 +1,7 @@
 import { callLLM, getModel } from "../../utils/ai-client";
 import { prismaApp } from "../../utils/prisma-app";
 import { parseLlmJson } from "./ai-json";
+import { testStartOn } from "./common";
 import type { TemplateQuestion } from "./defaults";
 import { isVisible, type Answers, type AnswerValue } from "./templates";
 
@@ -321,7 +322,8 @@ export async function surveyQuality(a: {
     select: { email: true, answers: true },
   });
   const submitted = a.submittedAt ?? new Date();
-  const startAt = a.campaign.startDate ? new Date(a.campaign.startDate.getTime() - 7 * 3_600_000) : a.respondedAt;
+  const from = testStartOn(a.campaign, a);
+  const startAt = from ? new Date(`${from}T00:00:00+07:00`) : a.respondedAt;
   const signals = surveySignals({
     questions,
     answers,

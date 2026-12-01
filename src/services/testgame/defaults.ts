@@ -237,8 +237,19 @@ Hôm nay đợt test **{{ GAME_NAME }}** ({{ GAME_PLATFORM }}) bắt đầu. H�
 **Nội dung cần test**
 {{ TEST_NOTE }}
 
-Chơi xong bạn làm questionnaire tại: {{ SURVEY_URL }}
+Questionnaire mở từ {{ SURVEY_OPEN_DATE }}; chơi đủ thời gian xong bạn làm ngay tại: {{ SURVEY_URL }}
 Khi nộp cần kèm 1–3 ảnh chụp màn hình có UID và level / tiến trình nhân vật để xác nhận hoàn thành.
+
+${SIGNATURE}`,
+  },
+  {
+    code: "M8",
+    name: "Mở questionnaire",
+    subject: "[Game Test] Questionnaire {{ GAME_NAME }} đã mở – hạn {{ END_DATE }}",
+    body: `Chào {{ TESTER_NAME }},
+
+Hôm nay ({{ SURVEY_OPEN_DATE }}) là ngày test cuối của bạn với **{{ GAME_NAME }}** — questionnaire đã mở. Chơi đủ thời gian xong bạn làm ngay tại: {{ SURVEY_URL }}
+Khi nộp cần kèm 1–3 ảnh chụp màn hình có UID và level / tiến trình nhân vật. Hạn nộp: {{ END_DATE }}.
 
 ${SIGNATURE}`,
   },
@@ -286,6 +297,7 @@ export const MAIL_PARAMS = [
   { key: "GAME_PLATFORM", label: "Platform" },
   { key: "START_DATE", label: "Ngày bắt đầu test" },
   { key: "END_DATE", label: "Hạn test" },
+  { key: "SURVEY_OPEN_DATE", label: "Ngày mở questionnaire (ngày test cuối của tester)" },
   { key: "DAYS_LEFT", label: "Số ngày còn lại tới hạn test" },
   { key: "TEST_FORMAT", label: "Hình thức đánh giá" },
   { key: "RESPONSE_URL", label: "Link trang phản hồi" },

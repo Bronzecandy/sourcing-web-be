@@ -175,7 +175,8 @@ export async function updateAssignment(id: string, body: Record<string, unknown>
   if (body.status !== undefined) {
     const s = String(body.status);
     if (!["confirmed", "declined", "no_response", "in_test"].includes(s)) throw new TestGameError("Trạng thái không hợp lệ");
-    data.status = s;
+    const started = ["testing", "reporting"].includes(a.campaign.status);
+    data.status = s === "confirmed" && started ? "in_test" : s;
     data.respondedAt = a.respondedAt ?? new Date();
   }
   await prismaApp.testAssignment.update({ where: { id }, data });

@@ -1,6 +1,6 @@
 import fs from "fs";
 import { prismaApp } from "../../utils/prisma-app";
-import { addDays, audit, daysBetween, getSettings, ictDateOf, isoDate, publicUrl, TestGameError, todayIct, viDate } from "./common";
+import { addDays, audit, daysBetween, getSettings, ictDateOf, isoDate, publicUrl, surveyOpensOn, TestGameError, todayIct, viDate } from "./common";
 import { DEFAULT_MAIL_TEMPLATES, EVAL_FORMATS, labelOf, MAIL_CODES, type TestGameSettings } from "./defaults";
 import { absolutePath } from "./files";
 import { deliverMail, type MailAttachment } from "./google-bot";
@@ -16,6 +16,15 @@ export async function ensureMailTemplates(): Promise<void> {
     data: DEFAULT_MAIL_TEMPLATES.map((t) => ({ code: t.code, name: t.name, subject: t.subject, body: t.body, updatedBy: "system" })),
     skipDuplicates: true,
   });
+  const untouched = await prismaApp.testMailTemplate.findMany({ where: { updatedBy: "system" } });
+  for (const row of untouched) {
+    const def = DEFAULT_MAIL_TEMPLATES.find((d) => d.code === row.code);
+    if (!def || (def.subject === row.subject && def.body === row.body)) continue;
+    await prismaApp.testMailTemplate.update({
+      where: { code: row.code },
+      data: { subject: def.subject, body: def.body, name: def.name, version: row.version + 1 },
+    });
+  }
   seeded = true;
 }
 
@@ -104,6 +113,7 @@ async function mailParams(c: Campaign, a: Assignment | null, settings: TestGameS
     GAME_PLATFORM: c.platforms.join(", "),
     START_DATE: viDate(isoDate(c.startDate)),
     END_DATE: viDate(end),
+    SURVEY_OPEN_DATE: viDate(surveyOpensOn(c, a ?? { respondedAt: null })),
     DAYS_LEFT: end ? String(Math.max(0, daysBetween(todayIct(), end))) : "",
     TEST_FORMAT: testFormat(c),
     RESPONSE_URL: links.response,
@@ -212,6 +222,7 @@ const SAMPLE_PARAMS: Record<string, string> = {
   GAME_PLATFORM: "Android, iOS",
   START_DATE: "01/12/2026",
   END_DATE: "07/12/2026",
+  SURVEY_OPEN_DATE: "03/12/2026",
   DAYS_LEFT: "2",
   TEST_FORMAT: "Chơi 2 giờ/ngày trong 3 ngày",
   RESPONSE_URL: "https://sourcing-web.run.ingarena.net/tester/tests/…",
@@ -323,7 +334,7 @@ export async function sendTestMail(code: string, c: Campaign, toEmail: string, a
 
 /** Mốc mail kế tiếp chưa gửi: { code, date } hoặc null ("-"). */
 export function nextMail(
-  c: Pick<Campaign, "status" | "startDate" | "endDate" | "noTest">,
+  c: Pick<Campaign, "status" | "startDate" | "endDate" | "noTest" | "evalFormat" | "testDays" | "focusedAt">,
   sentCodes: Set<string>,
   settings: TestGameSettings,
   hasInvited: boolean,
@@ -338,6 +349,8 @@ export function nextMail(
   if (!["inviting", "testing"].includes(c.status)) return null;
   if (hasInvited && firstInvitedAt) plan.push({ code: "M2", date: addDays(ictDateOf(firstInvitedAt)!, settings.remindAfterDays) });
   plan.push({ code: "M4", date: start });
+  const opens = surveyOpensOn(c, { respondedAt: null });
+  if (opens && opens > start && opens < addDays(end, -settings.remindBeforeDays)) plan.push({ code: "M8", date: opens });
   plan.push({ code: "M5", date: addDays(end, -settings.remindBeforeDays) });
   plan.push({ code: "M6", date: end });
   plan.push({ code: "M7", date: addDays(end, 1) });

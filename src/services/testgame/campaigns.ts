@@ -7,7 +7,7 @@ import { sendGroupMessage } from "../seatalk/client";
 import { defaultWorkload } from "../tester-admin.service";
 import { genreLabel } from "../tester-config";
 import { applyTestBonusFor } from "../tester-test-bonus";
-import { audit, getSettings, isoDate, parseDateInput, publicUrl, TestGameError, todayIct, viDate } from "./common";
+import { audit, getSettings, isoDate, parseDateInput, publicUrl, surveyOpensOn, TestGameError, todayIct, viDate } from "./common";
 import { DECISIONS, EVAL_FORMATS, labelOf, MAIL_CODES, PLATFORMS, SECURITY_LEVELS, SOURCES } from "./defaults";
 import { fileDto, uploadRoot } from "./files";
 import { folderJobPending, queueDriveFolder } from "./bot-jobs";
@@ -611,6 +611,7 @@ export async function campaignDetail(id: string) {
       invitedAt: a.invitedAt?.toISOString() ?? null,
       respondedAt: a.respondedAt?.toISOString() ?? null,
       submittedAt: a.submittedAt?.toISOString() ?? null,
+      surveyOpensOn: ["confirmed", "in_test"].includes(a.status) ? surveyOpensOn(c, a) : null,
       workloadHours: a.workloadHours ?? c.workloadHours,
       customHours: a.workloadHours != null,
       completed: a.completed,

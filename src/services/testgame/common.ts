@@ -41,6 +41,41 @@ export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((Date.parse(`${toIso}T00:00:00.000Z`) - Date.parse(`${fromIso}T00:00:00.000Z`)) / DAY_MS);
 }
 
+interface SurveyWindowCampaign {
+  startDate: Date | null;
+  endDate: Date | null;
+  evalFormat: string | null;
+  testDays: number | null;
+  focusedAt: Date | null;
+}
+
+/** Ngày tester bắt đầu test: ngày bắt đầu đợt, hoặc ngày xác nhận nếu vào muộn. */
+export function testStartOn(c: Pick<SurveyWindowCampaign, "startDate">, a: { respondedAt: Date | null }): string | null {
+  const start = isoDate(c.startDate);
+  if (!start) return null;
+  const joined = ictDateOf(a.respondedAt);
+  return joined && joined > start ? joined : start;
+}
+
+/**
+ * Ngày mở questionnaire của một tester = ngày test cuối theo lịch người tạo nhập:
+ * "N giờ/ngày × N ngày" → ngày thứ N tính từ ngày tester bắt đầu; test tập trung → ngày của buổi test;
+ * hình thức khác → ngay ngày bắt đầu. Không muộn hơn hạn test.
+ */
+export function surveyOpensOn(c: SurveyWindowCampaign, a: { respondedAt: Date | null }): string | null {
+  const from = testStartOn(c, a);
+  if (!from) return null;
+  let opens = from;
+  if (c.evalFormat === "daily" && c.testDays && c.testDays > 1) opens = addDays(from, c.testDays - 1);
+  else if (c.evalFormat === "focused" && c.focusedAt) {
+    const session = ictDateOf(c.focusedAt)!;
+    if (session > opens) opens = session;
+  }
+  const end = isoDate(c.endDate);
+  if (end && opens > end) opens = end < from ? from : end;
+  return opens;
+}
+
 export function viDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const [y, m, d] = iso.split("-");

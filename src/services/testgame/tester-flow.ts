@@ -2,7 +2,7 @@ import type { Prisma } from "../../../generated/prisma-app/client";
 import type { AuthUserDto } from "../../types/auth";
 import { prismaApp } from "../../utils/prisma-app";
 import { genreLabel } from "../tester-config";
-import { audit, getSettings, isoDate, normalizeEmail, TestGameError, todayIct } from "./common";
+import { audit, getSettings, isoDate, normalizeEmail, surveyOpensOn, TestGameError, testStartOn, todayIct, viDate } from "./common";
 import { EVAL_FORMATS, labelOf } from "./defaults";
 import { deleteStoredFile, fileDto, storeUpload, type FileKind, type UploadedTemp } from "./files";
 import { queueDriveShare } from "./bot-jobs";
@@ -41,12 +41,16 @@ function canRespond(a: AssignmentFull, deadline: string): boolean {
   return c.status === "testing" && lateInvite && todayIct() <= deadline && a.status !== "no_response";
 }
 
+/** Questionnaire mở từ ngày test cuối của tester (`surveyOpensOn`) tới khi report chốt; `waiting` = đang test, chưa tới ngày mở. */
 function surveyState(a: AssignmentFull) {
   const c = a.campaign;
   const locked = c.report?.status === "locked" || c.status === "done";
-  const open = ["testing", "reporting"].includes(c.status) && ["in_test", "submitted"].includes(a.status) && !locked;
+  const opensOn = surveyOpensOn(c, a);
+  const started = ["testing", "reporting"].includes(c.status) && ["in_test", "submitted"].includes(a.status) && !locked;
+  const waiting = started && a.status === "in_test" && opensOn != null && todayIct() < opensOn;
+  const open = started && !waiting;
   const editable = open && a.reviewStatus !== "approved";
-  return { open, editable, locked };
+  return { open, editable, locked, waiting, opensOn };
 }
 
 /** Bước tiếp theo hiển thị cho tester. */
@@ -58,7 +62,10 @@ function nextAction(a: AssignmentFull, respondable: boolean): { key: string; lab
   if (a.status === "declined") return { key: "declined", label: "Bạn đã từ chối" };
   if (a.status === "no_response") return { key: "expired", label: "Đã quá hạn phản hồi" };
   if (a.status === "confirmed") return { key: "wait_start", label: "Chờ ngày bắt đầu test" };
-  if (a.status === "in_test") return s.open ? { key: "survey", label: "Làm questionnaire" } : { key: "closed", label: "Đã đóng nhận bài" };
+  if (a.status === "in_test") {
+    if (s.waiting) return { key: "testing", label: `Đang test · questionnaire mở ${viDate(s.opensOn).slice(0, 5)}` };
+    return s.open ? { key: "survey", label: "Làm questionnaire" } : { key: "closed", label: "Đã đóng nhận bài" };
+  }
   if (a.status === "submitted") {
     if (a.reviewStatus === "approved") return { key: "approved", label: "Đã duyệt hoàn thành" };
     if (a.reviewStatus === "rejected") return s.editable ? { key: "resubmit", label: "Cần nộp lại bằng chứng" } : { key: "rejected", label: "Không được duyệt" };
@@ -84,6 +91,8 @@ async function testerDto(a: AssignmentFull) {
     canRespond: respondable,
     surveyOpen: s.open,
     surveyEditable: s.editable,
+    testStartOn: testStartOn(c, a),
+    surveyOpensOn: s.opensOn,
     reviewStatus: a.reviewStatus,
     reviewNote: a.reviewStatus === "rejected" ? a.reviewNote : null,
     completed: a.completed,
@@ -203,7 +212,16 @@ export async function surveyForm(user: AuthUserDto, id: string) {
 export async function saveSurvey(user: AuthUserDto, id: string, body: { answers?: unknown; submit?: unknown; activeSeconds?: unknown }) {
   const a = await loadOwn(user, id);
   const s = surveyState(a);
-  if (!s.open) throw new TestGameError(s.locked ? "Report đã chốt — không nhận bài nữa" : "Questionnaire chưa mở hoặc bạn chưa xác nhận tham gia", 409);
+  if (!s.open) {
+    throw new TestGameError(
+      s.locked
+        ? "Report đã chốt — không nhận bài nữa"
+        : s.waiting
+          ? `Questionnaire mở từ ngày ${viDate(s.opensOn)} (ngày test cuối của bạn)`
+          : "Questionnaire chưa mở hoặc bạn chưa xác nhận tham gia",
+      409,
+    );
+  }
   if (!s.editable) throw new TestGameError("Bài đã được duyệt — không sửa được", 409);
   const tpl = await campaignTemplate(a.campaign);
   if (!tpl) throw new TestGameError("Game test chưa có questionnaire", 404);
